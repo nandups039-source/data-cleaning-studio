@@ -1,184 +1,192 @@
 // lib/api.ts
 
-import { CleanedRecord } from './fieldMapper';
+import { CleanedRecord } from "./fieldMapper";
 
-// ---------- Interfaces ----------
+// ---------- Shared Types ----------
 
-export interface RawDataResponse {
+export interface ApiResponse<TData> {
   hasError: boolean;
+  /**
+   * -1 for success, or a positive/meaningful error code from the backend.
+   */
   errorCode: number;
   message: string;
-  data: {
-    batchId: string;
-    records: Record<string, unknown>[];
-  };
+  data: TData;
 }
 
-export interface CleanedSubmission {
-  batchId: string;
-  cleanedItems: {
-    docId: string;
-    type: string;
-    counterparty: string | null;
-    project: string;
-    expiryDate: string | null;
-    amount: number | null;
-  }[];
-}
+/**
+ * Error shape thrown by the API helpers when the backend
+ * returns hasError = true or a non-2xx status.
+ */
+export class ApiError extends Error {
+  code: number;
+  payload: unknown;
 
-export interface SubmissionResponse {
-  hasError: boolean;
-  errorCode: number;
-  message: string;
-  data: {
-    score: number;
-    totalRecords: number;
-    cleanedRecords: number;
-    validationPassed: number;
-  };
-}
-
-// ---------- Mock API Data ----------
-
-const API_BASE = '/api'; // In production, replace with your real API
-
-const MOCK_RAW_DATA: RawDataResponse = {
-  hasError: false,
-  errorCode: -1,
-  message: "Success",
-  data: {
-    batchId: "batch-1-" + Date.now(),
-    records: [
-      {
-        document_ref: "DOC-1001",
-        document_type: "permit",
-        project: "Marina Tower",
-        expiry: "20260201",
-        amount_aed: "AED 5200",
-        notes: "renewal required 30 days prior. pending verification"
-      },
-      {
-        documentId: "DOC-1002",
-        document_type: "contract",
-        proj: "Downtown Fitout",
-        vendorName: "ABC Contractors LLC",
-        valid_till: "2025-12-31",
-        contractValue: 125000
-      },
-      {
-        doc_id: "DOC-1003",
-        docType: "invoice",
-        project: "Palm Residences",
-        supplier: "Gulf Materials",
-        expiry_date: "01/15/2025",
-        value: "AED 8,750.50"
-      },
-      {
-        document_ref: "DOC-1001",
-        document_type: "permit",
-        project: "Marina Tower",
-        expiry: "20260201",
-        amount_aed: "5200"
-      },
-      {
-        id: "DOC-1004",
-        type: "license",
-        meta: { project: "Creek Harbor" },
-        partyA: "Emirates Trading",
-        end_date: "2026-06-30",
-        amount: 32500
-      },
-      {
-        doc_number: "DOC-1005",
-        document_type: "agreement",
-        vendorName: null,
-        project: "Business Bay Tower",
-        expiry: "invalid-date",
-        amount_aed: "pending"
-      },
-      {
-        documentId: "DOC-1006",
-        docType: "NOC",
-        proj: "Al Barsha Mall",
-        counterparty: "Dubai Municipality",
-        valid_till: "20250815"
-      },
-      {
-        document_ref: "DOC-1007",
-        type: "warranty",
-        project: "Jumeirah Beach Residence",
-        vendor: "HVAC Solutions",
-        expiryDate: "2027-03-15",
-        value: 45000.0,
-        remarks: "Extended warranty - includes parts and labor"
-      }
-    ]
+  constructor(message: string, code: number, payload?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.payload = payload;
   }
-};
+}
+
+// ---------- Domain Types ----------
+
+export interface RawDataPayload {
+  batchId: string;
+  records: Record<string, unknown>[];
+}
+
+export type RawDataResponse = ApiResponse<RawDataPayload>;
+
+export interface CleanedItem {
+  docId: string;
+  type: string;
+  counterparty: string | null;
+  project: string;
+  expiryDate: string | null;
+  amount: number | null;
+}
+
+export interface CleanDocumentsPayload {
+  batchId: string;
+  cleanedItems: CleanedItem[];
+}
+
+export type CleanDocumentsResponse = ApiResponse<CleanDocumentsPayload>;
+
+export interface SubmitCleanSuccessPayload {
+  batchId: string;
+  score: number;
+  totalRecords: number;
+  cleanedRecords: number;
+  validationPassed: number;
+}
+
+export interface SubmitCleanErrorPayload {
+  invalid_records: unknown[];
+}
+
+export type SubmissionResponse = ApiResponse<SubmitCleanSuccessPayload>;
+
+// ---------- Low-level fetch helper ----------
+
+const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") || "";
+
+async function request<TData>(
+  path: string,
+  init?: RequestInit
+): Promise<ApiResponse<TData>> {
+  const url = `${API_BASE}${path}`;
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+      ...init,
+    });
+  } catch (err) {
+    throw new ApiError(
+      "Network error while contacting server",
+      0,
+      err instanceof Error ? err.message : err
+    );
+  }
+
+  let json: ApiResponse<TData> | undefined;
+  try {
+    json = (await res.json()) as ApiResponse<TData>;
+  } catch {
+    throw new ApiError("Invalid JSON response from server", res.status);
+  }
+
+  // Prefer backend's error contract if present.
+  if (!res.ok || json.hasError) {
+    throw new ApiError(json.message ?? "Request failed", json.errorCode ?? res.status, json.data);
+  }
+
+  return json;
+}
 
 // ---------- API Functions ----------
 
-// Fetch raw data
-export async function fetchRawData(): Promise<RawDataResponse> {
-  // Simulate network delay
-  await new Promise(resolve => setTimeout(resolve, 800 + Math.random() * 500));
+/**
+ * Fetch raw documents.
+ *
+ * GET /documents/fetch-raw/?batch=<batch>
+ * Defaults batch to 1 when not provided.
+ */
+export async function fetchRawData(batch?: number): Promise<RawDataResponse> {
+  const effectiveBatch = batch ?? 1;
+  const search = new URLSearchParams({ batch: String(effectiveBatch) });
 
-  // Simulate occasional errors
-  if (Math.random() < 0.1) throw new Error('Network error: Failed to fetch data');
-
-  // In production:
-  // const res = await fetch(`${API_BASE}/fetch-raw`);
-  // if (!res.ok) throw new Error('Failed to fetch data');
-  // return res.json();
-
-  return MOCK_RAW_DATA;
+  return request<RawDataPayload>(`/documents/fetch-raw/?${search.toString()}`);
 }
 
-// Submit cleaned data
+/**
+ * Clean documents on the backend.
+ *
+ * POST /documents/fetch-raw/
+ *
+ * This corresponds to the \"Clean Documents API\" in the requirements.
+ * It accepts a batchId and the original records array.
+ */
+export async function cleanDocuments(
+  batchId: string,
+  records: Record<string, unknown>[]
+): Promise<CleanDocumentsResponse> {
+  const body = JSON.stringify({
+    batchId,
+    records,
+  });
+
+  return request<CleanDocumentsPayload>("/documents/fetch-raw/", {
+    method: "POST",
+    body,
+  });
+}
+
+/**
+ * Submit cleaned documents.
+ *
+ * POST /submit-clean/
+ *
+ * Accepts all cleaned items; if the backend finds any invalid records it
+ * should respond with hasError = true and include invalid_records in data.
+ * This helper will throw an ApiError in that case so React Query / callers
+ * can handle it consistently.
+ */
 export async function submitCleanedData(
   batchId: string,
   records: CleanedRecord[]
 ): Promise<SubmissionResponse> {
-  const validRecords = records.filter(
-    r => !r._isDeleted && r.docId && r.type && r.project
-  );
+  // Map the rich CleanedRecord objects used in the UI to the payload
+  // expected by the backend.
+  const cleanedItems: CleanedItem[] = records
+    .filter(
+      (r) => !r._isDeleted && r.docId && r.type && r.project
+    )
+    .map((r) => ({
+      docId: r.docId as string,
+      type: r.type as string,
+      counterparty: r.counterparty ?? null,
+      project: r.project as string,
+      expiryDate: r.expiryDate ?? null,
+      amount: r.amount ?? null,
+    }));
 
-  const submission: CleanedSubmission = {
+  const body = JSON.stringify({
     batchId,
-    cleanedItems: validRecords.map(r => ({
-      docId: r.docId!,
-      type: r.type!,
-      counterparty: r.counterparty,
-      project: r.project!,
-      expiryDate: r.expiryDate,
-      amount: r.amount
-    }))
-  };
+    cleanedItems,
+  });
 
-  // Simulate network delay
-  await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 500));
-
-  // In production:
-  // const res = await fetch(`${API_BASE}/submit-clean`, {
-  //   method: 'POST',
-  //   headers: { 'Content-Type': 'application/json' },
-  //   body: JSON.stringify(submission)
-  // });
-  // if (!res.ok) throw new Error('Failed to submit data');
-  // return res.json();
-
-  const verifiedCount = validRecords.filter(r => r._isVerified).length;
-  const validCount = validRecords.filter(r => r._validationErrors.length === 0).length;
-
-  return {
-    hasError: false,
-    errorCode: -1,
-    message: "Data submitted successfully",
-    data: {
-      score: Math.round((validCount / records.length) * 100),
-      totalRecords: records.length,
-      cleanedRecords: validRecords.length,
-      validationPassed: validCount
-    }
-  };
+  return request<SubmitCleanSuccessPayload>("/submit-clean/", {
+    method: "POST",
+    body,
+  });
 }
+
