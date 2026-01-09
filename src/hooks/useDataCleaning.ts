@@ -2,8 +2,9 @@
 
 import { useState, useCallback, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { fetchRawData, submitCleanedData, SubmissionResponse, RawDataResponse } from '@/lib/api';
-import { processRawData, CleanedRecord, validateRecord } from '@/lib/fieldMapper';
+import { fetchRawData, cleanDocuments, submitCleanedData, SubmissionResponse, RawDataResponse, CleanedItem, ApiError } from '@/lib/api';
+import { CleanedRecord, validateRecord } from '@/lib/fieldMapper';
+import { useToast } from '@/hooks/use-toast';
 
 export type SortField = 'docId' | 'type' | 'project' | 'expiryDate' | 'amount' | 'status';
 export type SortDirection = 'asc' | 'desc';
@@ -23,6 +24,7 @@ export interface DataCleaningState {
 
 export function useDataCleaning() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [state, setState] = useState<DataCleaningState>({
     records: [],
     batchId: null,
@@ -44,25 +46,80 @@ export function useDataCleaning() {
     isFetching,
   } = useQuery({
     queryKey: ['rawData'],
-    queryFn: fetchRawData,
+    // Wrap fetchRawData so React Query doesn't pass its context object
+    // as the first argument (which would turn batch into [object Object]
+    // in the URLSearchParams).
+    queryFn: () => fetchRawData(),
     retry: 3,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000),
     staleTime: 5 * 60 * 1000, // 5 minutes
   });
 
-  // Clean the raw data (triggered by user action)
-  const cleanData = useCallback(() => {
-    if (rawData?.data) {
-      const processed = processRawData(rawData.data.records);
+  // Clean documents mutation - calls backend API
+  const cleanMutation = useMutation({
+    mutationFn: () => {
+      if (!rawData?.data) {
+        throw new Error('No raw data available');
+      }
+      return cleanDocuments(rawData.data.batchId, rawData.data.records);
+    },
+    onSuccess: (response) => {
+      // Map backend cleanedItems to CleanedRecord format for UI
+      const cleanedRecords: CleanedRecord[] = response.data.cleanedItems.map((item, index) => ({
+        _originalIndex: index,
+        _rawData: {},
+        _validationErrors: [],
+        _isDuplicate: false,
+        _isVerified: false,
+        _isDeleted: false,
+        docId: item.docId,
+        type: item.type,
+        counterparty: item.counterparty,
+        project: item.project,
+        expiryDate: item.expiryDate,
+        amount: item.amount,
+        notes: null,
+      }));
+
+      // Validate and mark duplicates
+      const validated = cleanedRecords.map(record => ({
+        ...record,
+        _validationErrors: validateRecord(record),
+      }));
+
+      // Mark duplicates
+      const docIdCounts = new Map<string, number>();
+      validated.forEach(record => {
+        if (record.docId) {
+          docIdCounts.set(record.docId, (docIdCounts.get(record.docId) || 0) + 1);
+        }
+      });
+      const withDuplicates = validated.map(record => ({
+        ...record,
+        _isDuplicate: record.docId ? (docIdCounts.get(record.docId) || 0) > 1 : false,
+      }));
+
       setState(prev => ({
         ...prev,
-        records: processed,
-        batchId: rawData.data.batchId,
+        records: withDuplicates,
+        batchId: response.data.batchId,
         viewMode: 'cleaned',
         hasCleanedData: true,
       }));
-    }
-  }, [rawData]);
+    },
+    onError: (error) => {
+      toast({
+        variant: 'destructive',
+        title: 'Failed to clean documents',
+        description: error instanceof Error ? error.message : 'An error occurred while cleaning documents',
+      });
+    },
+  });
+
+  // Clean the raw data (triggered by user action)
+  const cleanData = useCallback(() => {
+    cleanMutation.mutate();
+  }, [cleanMutation]);
 
   // Go back to raw view
   const goToRawView = useCallback(() => {
@@ -73,10 +130,54 @@ export function useDataCleaning() {
   const submitMutation = useMutation({
     mutationFn: () => {
       if (!state.batchId) throw new Error('No batch ID');
-      return submitCleanedData(state.batchId, state.records);
+      
+      // Map CleanedRecord to CleanedItem for API
+      const cleanedItems: CleanedItem[] = state.records
+        .filter((r) => !r._isDeleted && r.docId && r.type && r.project)
+        .map((r) => ({
+          docId: r.docId as string,
+          type: r.type as string,
+          counterparty: r.counterparty ?? null,
+          project: r.project as string,
+          expiryDate: r.expiryDate ?? null,
+          amount: r.amount ?? null,
+        }));
+
+      return submitCleanedData(state.batchId, cleanedItems);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['rawData'] });
+      toast({
+        variant: 'default',
+        title: 'Success',
+        description: 'Cleaned data has been successfully submitted.',
+      });
+    },
+    onError: (error) => {
+      // Handle validation errors with invalid_records
+      if (error instanceof ApiError && error.payload) {
+        const payload = error.payload as { invalid_records?: unknown[] };
+        if (payload.invalid_records && Array.isArray(payload.invalid_records)) {
+          const count = payload.invalid_records.length;
+          toast({
+            variant: 'destructive',
+            title: 'Validation Failed',
+            description: `Found ${count} invalid record${count !== 1 ? 's' : ''}. Please review and fix the errors before submitting.`,
+          });
+        } else {
+          toast({
+            variant: 'destructive',
+            title: 'Submission Failed',
+            description: error.message || 'An error occurred while submitting cleaned data',
+          });
+        }
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Submission Failed',
+          description: error instanceof Error ? error.message : 'An error occurred while submitting cleaned data',
+        });
+      }
     },
   });
 
@@ -229,6 +330,8 @@ export function useDataCleaning() {
     isFetching,
     isError,
     error,
+    isCleaning: cleanMutation.isPending,
+    cleaningError: cleanMutation.error,
     isSubmitting: submitMutation.isPending,
     submitError: submitMutation.error,
     submitResult: submitMutation.data as SubmissionResponse | undefined,

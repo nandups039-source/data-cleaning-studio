@@ -23,6 +23,7 @@ export function DataCleaningApp() {
     isFetching,
     isError,
     error,
+    isCleaning,
     isSubmitting,
     submitError,
     submitResult,
@@ -89,6 +90,7 @@ export function DataCleaningApp() {
             isFetching={isFetching}
             isError={isError}
             error={error}
+            isCleaning={isCleaning}
             onRefetch={refetch}
             onClean={cleanData}
           />

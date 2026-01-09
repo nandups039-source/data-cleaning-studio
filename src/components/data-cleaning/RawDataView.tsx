@@ -13,6 +13,7 @@ interface RawDataViewProps {
   isFetching: boolean;
   isError: boolean;
   error: Error | null;
+  isCleaning?: boolean;
   onRefetch: () => void;
   onClean: () => void;
 }
@@ -23,6 +24,7 @@ export function RawDataView({
   isFetching,
   isError,
   error,
+  isCleaning = false,
   onRefetch,
   onClean,
 }: RawDataViewProps) {
@@ -71,9 +73,9 @@ export function RawDataView({
               <RefreshCw className={`w-4 h-4 mr-2 ${isFetching ? "animate-spin" : ""}`} />
               Refresh
             </Button>
-            <Button onClick={onClean} className="gap-2">
-              <Wand2 className="w-4 h-4" />
-              Clean Data
+            <Button onClick={onClean} className="gap-2" disabled={isCleaning || !rawData}>
+              <Wand2 className={`w-4 h-4 ${isCleaning ? "animate-spin" : ""}`} />
+              {isCleaning ? "Cleaning..." : "Clean Data"}
             </Button>
           </div>
         </div>
