@@ -22,7 +22,6 @@ interface SubmitPanelProps {
   stats: {
     active: number;
     valid: number;
-    verified: number;
   };
   batchId: string | null;
   isSubmitting: boolean;

@@ -27,7 +27,6 @@ interface CleanedDataViewProps {
     valid: number;
     invalid: number;
     duplicates: number;
-    verified: number;
     deleted: number;
   };
   isFetching: boolean;
@@ -37,7 +36,6 @@ interface CleanedDataViewProps {
   onBack: () => void;
   onRefetch: () => void;
   onUpdateRecord: (index: number, field: keyof CleanedRecord, value: unknown) => void;
-  onToggleVerified: (index: number) => void;
   onDeleteRecord: (index: number) => void;
   onSetSort: (field: SortField) => void;
   onSetFilterStatus: (status: FilterStatus) => void;
@@ -62,7 +60,6 @@ export function CleanedDataView({
   onBack,
   onRefetch,
   onUpdateRecord,
-  onToggleVerified,
   onDeleteRecord,
   onSetSort,
   onSetFilterStatus,
@@ -119,7 +116,6 @@ export function CleanedDataView({
                       record={record}
                       index={displayIndex}
                       onUpdate={(field, value) => onUpdateRecord(originalIndex, field, value)}
-                      onToggleVerified={() => onToggleVerified(originalIndex)}
                       onDelete={() => onDeleteRecord(originalIndex)}
                     />
                   );

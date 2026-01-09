@@ -8,7 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 
 export type SortField = 'docId' | 'type' | 'project' | 'expiryDate' | 'amount' | 'status';
 export type SortDirection = 'asc' | 'desc';
-export type FilterStatus = 'all' | 'valid' | 'invalid' | 'duplicate' | 'verified';
+export type FilterStatus = 'all' | 'valid' | 'invalid' | 'duplicate';
 export type ViewMode = 'raw' | 'cleaned';
 
 export interface DataCleaningState {
@@ -65,12 +65,13 @@ export function useDataCleaning() {
     },
     onSuccess: (response) => {
       // Map backend cleanedItems to CleanedRecord format for UI
+      // Match each cleaned item with its corresponding raw record by index
+      const rawRecords = rawData?.data?.records || [];
       const cleanedRecords: CleanedRecord[] = response.data.cleanedItems.map((item, index) => ({
         _originalIndex: index,
-        _rawData: {},
+        _rawData: rawRecords[index] || {}, // Use the original raw record data
         _validationErrors: [],
         _isDuplicate: false,
-        _isVerified: false,
         _isDeleted: false,
         docId: item.docId,
         type: item.type,
@@ -132,13 +133,14 @@ export function useDataCleaning() {
       if (!state.batchId) throw new Error('No batch ID');
       
       // Map CleanedRecord to CleanedItem for API
+      // Include ALL non-deleted records (both valid and invalid) - backend will validate
       const cleanedItems: CleanedItem[] = state.records
-        .filter((r) => !r._isDeleted && r.docId && r.type && r.project)
+        .filter((r) => !r._isDeleted)
         .map((r) => ({
-          docId: r.docId as string,
-          type: r.type as string,
+          docId: r.docId || '',
+          type: r.type || '',
           counterparty: r.counterparty ?? null,
-          project: r.project as string,
+          project: r.project || '',
           expiryDate: r.expiryDate ?? null,
           amount: r.amount ?? null,
         }));
@@ -192,21 +194,27 @@ export function useDataCleaning() {
       const record = { ...newRecords[index], [field]: value };
       record._validationErrors = validateRecord(record);
       newRecords[index] = record;
+      
+      // Re-check duplicates if docId changed
+      if (field === 'docId') {
+        const docIdCounts = new Map<string, number>();
+        newRecords.forEach(r => {
+          if (r.docId) {
+            docIdCounts.set(r.docId, (docIdCounts.get(r.docId) || 0) + 1);
+          }
+        });
+        newRecords.forEach((r, i) => {
+          newRecords[i] = {
+            ...r,
+            _isDuplicate: r.docId ? (docIdCounts.get(r.docId) || 0) > 1 : false,
+          };
+        });
+      }
+      
       return { ...prev, records: newRecords };
     });
   }, []);
 
-  // Toggle record verification
-  const toggleVerified = useCallback((index: number) => {
-    setState(prev => {
-      const newRecords = [...prev.records];
-      newRecords[index] = {
-        ...newRecords[index],
-        _isVerified: !newRecords[index]._isVerified,
-      };
-      return { ...prev, records: newRecords };
-    });
-  }, []);
 
   // Mark record as deleted
   const deleteRecord = useCallback((index: number) => {
@@ -265,9 +273,6 @@ export function useDataCleaning() {
       case 'duplicate':
         result = result.filter(r => r._isDuplicate && !r._isDeleted);
         break;
-      case 'verified':
-        result = result.filter(r => r._isVerified && !r._isDeleted);
-        break;
     }
 
     // Apply sorting
@@ -306,7 +311,6 @@ export function useDataCleaning() {
       valid: active.filter(r => r._validationErrors.length === 0).length,
       invalid: active.filter(r => r._validationErrors.length > 0).length,
       duplicates: active.filter(r => r._isDuplicate).length,
-      verified: active.filter(r => r._isVerified).length,
       deleted: state.records.filter(r => r._isDeleted).length,
     };
   }, [state.records]);
@@ -341,7 +345,6 @@ export function useDataCleaning() {
     cleanData,
     goToRawView,
     updateRecord,
-    toggleVerified,
     deleteRecord,
     setSort,
     setFilterStatus,

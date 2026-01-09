@@ -31,7 +31,6 @@ export function DataCleaningApp() {
     cleanData,
     goToRawView,
     updateRecord,
-    toggleVerified,
     deleteRecord,
     setSort,
     setFilterStatus,
@@ -111,7 +110,6 @@ export function DataCleaningApp() {
             onBack={goToRawView}
             onRefetch={refetch}
             onUpdateRecord={updateRecord}
-            onToggleVerified={toggleVerified}
             onDeleteRecord={deleteRecord}
             onSetSort={setSort}
             onSetFilterStatus={setFilterStatus}

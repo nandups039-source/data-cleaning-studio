@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Copy,
-  Shield,
   ListFilter,
   RefreshCcw,
 } from "lucide-react";
@@ -24,7 +23,6 @@ interface FilterBarProps {
     valid: number;
     invalid: number;
     duplicates: number;
-    verified: number;
   };
   onRefresh: () => void;
   isFetching: boolean;
@@ -35,7 +33,6 @@ const filters: { key: FilterStatus; label: string; icon: React.ElementType; colo
   { key: "valid", label: "Valid", icon: CheckCircle2, color: "text-success" },
   { key: "invalid", label: "Invalid", icon: AlertCircle, color: "text-destructive" },
   { key: "duplicate", label: "Duplicates", icon: Copy, color: "text-duplicate" },
-  { key: "verified", label: "Verified", icon: Shield, color: "text-primary" },
 ];
 
 export function FilterBar({
@@ -57,8 +54,6 @@ export function FilterBar({
         return stats.invalid;
       case "duplicate":
         return stats.duplicates;
-      case "verified":
-        return stats.verified;
       default:
         return 0;
     }

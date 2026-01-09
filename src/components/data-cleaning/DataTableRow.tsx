@@ -13,7 +13,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { Shield, ShieldCheck, Trash2, RotateCcw, Eye } from "lucide-react";
+import { Trash2, RotateCcw, Eye } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -26,7 +26,6 @@ interface DataTableRowProps {
   record: CleanedRecord;
   index: number;
   onUpdate: (field: keyof CleanedRecord, value: unknown) => void;
-  onToggleVerified: () => void;
   onDelete: () => void;
 }
 
@@ -34,7 +33,6 @@ export function DataTableRow({
   record,
   index,
   onUpdate,
-  onToggleVerified,
   onDelete,
 }: DataTableRowProps) {
   const [showRaw, setShowRaw] = useState(false);
@@ -44,7 +42,6 @@ export function DataTableRow({
 
   const getRowStatus = () => {
     if (record._isDeleted) return "deleted";
-    if (record._isVerified) return "verified";
     if (record._isDuplicate) return "duplicate";
     if (!isValid) return "invalid";
     return "valid";
@@ -98,6 +95,7 @@ export function DataTableRow({
           value={record.counterparty}
           onChange={(v) => onUpdate("counterparty", v)}
           placeholder="Counterparty"
+          isInvalid={!record.counterparty || record.counterparty.trim() === ''}
           disabled={isDisabled}
         />
       </td>
@@ -119,7 +117,8 @@ export function DataTableRow({
           value={record.expiryDate}
           onChange={(v) => onUpdate("expiryDate", v)}
           isInvalid={
-            record.expiryDate !== null &&
+            !record.expiryDate ||
+            record.expiryDate.trim() === '' ||
             !/^\d{4}-\d{2}-\d{2}$/.test(record.expiryDate)
           }
           disabled={isDisabled}
@@ -131,6 +130,7 @@ export function DataTableRow({
         <InlineEditNumber
           value={record.amount}
           onChange={(v) => onUpdate("amount", v)}
+          isInvalid={record.amount === null || record.amount === undefined || isNaN(record.amount) || record.amount < 0}
           disabled={isDisabled}
         />
       </td>
@@ -138,31 +138,6 @@ export function DataTableRow({
       {/* Actions */}
       <td className="px-3 py-2 w-32">
         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-          {/* Verify Button */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className={cn(
-                  "h-7 w-7",
-                  record._isVerified && "text-primary bg-primary/10"
-                )}
-                onClick={onToggleVerified}
-                disabled={record._isDeleted}
-              >
-                {record._isVerified ? (
-                  <ShieldCheck className="w-4 h-4" />
-                ) : (
-                  <Shield className="w-4 h-4" />
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {record._isVerified ? "Unverify" : "Mark as verified"}
-            </TooltipContent>
-          </Tooltip>
-
           {/* Delete / Restore */}
           <Tooltip>
             <TooltipTrigger asChild>
@@ -192,17 +167,25 @@ export function DataTableRow({
               </TooltipTrigger>
               <TooltipContent>View raw data</TooltipContent>
             </Tooltip>
-            <DialogContent className="max-w-2xl">
+            <DialogContent className="max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
               <DialogHeader>
                 <DialogTitle className="font-mono">
                   Raw Data — {record.docId || "Unknown"}
                 </DialogTitle>
               </DialogHeader>
-              <pre className="bg-code-bg text-code-text p-4 rounded-lg overflow-auto max-h-[400px] text-sm font-mono">
-                {JSON.stringify(record._rawData, null, 2)}
-              </pre>
+              <div className="flex-1 overflow-auto mt-4">
+                {Object.keys(record._rawData).length === 0 ? (
+                  <div className="text-center py-8 text-muted-foreground">
+                    <p>No raw data available for this record.</p>
+                  </div>
+                ) : (
+                  <pre className="bg-code-bg text-code-text p-4 rounded-lg overflow-auto text-sm font-mono whitespace-pre-wrap break-words">
+                    {JSON.stringify(record._rawData, null, 2)}
+                  </pre>
+                )}
+              </div>
               {record._validationErrors.length > 0 && (
-                <div className="mt-4">
+                <div className="mt-4 pt-4 border-t border-border">
                   <h4 className="text-sm font-medium text-destructive mb-2">
                     Validation Errors:
                   </h4>

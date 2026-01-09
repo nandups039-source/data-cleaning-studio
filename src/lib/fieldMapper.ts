@@ -182,17 +182,38 @@ export function markDuplicates(records: CleanedRecord[]): CleanedRecord[] {
   }));
 }
 
-// Validate a cleaned record
+// Validate a cleaned record - ALL fields are required
 export function validateRecord(record: CleanedRecord): string[] {
   const errors: string[] = [];
 
-  if (!record.docId) errors.push('Missing document ID');
-  if (!record.type) errors.push('Missing document type');
-  if (!record.project) errors.push('Missing project name');
-  if (record.expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(record.expiryDate))
-    errors.push('Invalid date format');
-  if (record.amount !== null && (isNaN(record.amount) || record.amount < 0))
-    errors.push('Invalid amount');
+  // All fields are required
+  if (!record.docId || record.docId.trim() === '') {
+    errors.push('Missing document ID');
+  }
+  
+  if (!record.type || record.type.trim() === '') {
+    errors.push('Missing document type');
+  }
+  
+  if (!record.counterparty || record.counterparty.trim() === '') {
+    errors.push('Missing counterparty');
+  }
+  
+  if (!record.project || record.project.trim() === '') {
+    errors.push('Missing project name');
+  }
+  
+  if (!record.expiryDate || record.expiryDate.trim() === '') {
+    errors.push('Missing expiry date');
+  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(record.expiryDate)) {
+    errors.push('Invalid date format (must be YYYY-MM-DD)');
+  }
+  
+  if (record.amount === null || record.amount === undefined) {
+    errors.push('Missing amount');
+  } else if (isNaN(record.amount) || record.amount < 0) {
+    errors.push('Invalid amount (must be a positive number)');
+  }
 
   return errors;
 }
