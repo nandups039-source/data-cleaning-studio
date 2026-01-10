@@ -117,7 +117,6 @@ export interface CleanedRecord {
   _rawData: Record<string, unknown>;
   _validationErrors: string[];
   _isDuplicate: boolean;
-  _isVerified: boolean;
   _isDeleted: boolean;
   docId: string | null;
   type: string | null;
@@ -140,7 +139,6 @@ export function mapRawRecord(
     _rawData: rawRecord,
     _validationErrors: [],
     _isDuplicate: false,
-    _isVerified: false,
     _isDeleted: false,
   };
 
